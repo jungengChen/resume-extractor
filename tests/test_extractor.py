@@ -1,6 +1,8 @@
 """简历提取器测试。所有样本均为合成假数据。"""
 
-from app.extractor import extract_info, extract_text
+import json
+
+from app.extractor import ResumeInfo, extract_info, extract_text
 
 
 def test_extract_text_reads_synthetic_pdf(synthetic_resume_pdf):
@@ -50,3 +52,53 @@ def test_extract_info_repeated_field_takes_first():
     info = extract_info(text)
 
     assert info.phone == "13800138000"
+
+
+def test_extract_info_finds_skills_in_skills_section(sample_text):
+    info = extract_info(sample_text)
+
+    # 大小写混写均识别，输出用规范词形；按出现顺序去重
+    assert "Python" in info.skills
+    assert "FastAPI" in info.skills
+    assert "Redis" in info.skills
+    assert "PostgreSQL" in info.skills
+    assert len(info.skills) == len(set(info.skills))
+
+
+def test_skills_case_insensitive_and_canonical():
+    text = "专业技能\n熟悉 redis 与 REDIS 缓存，会用 python 和 Python。"
+
+    info = extract_info(text)
+
+    assert info.skills.count("Redis") == 1
+    assert info.skills.count("Python") == 1
+
+
+def test_skills_outside_section_not_captured():
+    # Python 出现在非技能段落，不应被当作技能抓走
+    text = "测试用户\n自我评价\n我用 Python 写过很多项目，热爱编程。"
+
+    info = extract_info(text)
+
+    assert "Python" not in info.skills
+
+
+def test_missing_fields_lists_empty_fields():
+    info = extract_info("测试用户\n电话：13800138000")
+
+    missing = info.missing_fields()
+
+    assert "email" in missing
+    assert "gender" in missing
+    assert "phone" not in missing
+    assert "name" not in missing
+
+
+def test_to_json_is_valid_json():
+    info = extract_info("测试用户\n电话：13800138000")
+
+    data = json.loads(info.to_json(pretty=True))
+
+    assert data["name"] == "测试用户"
+    assert data["phone"] == "13800138000"
+    assert isinstance(data["skills"], list)

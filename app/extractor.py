@@ -7,6 +7,8 @@ from typing import Optional
 import pdfplumber
 from pydantic import BaseModel
 
+from .config import SKILL_ALIASES, SKILL_SECTION_TITLES
+
 
 class ResumeInfo(BaseModel):
     """一份简历中提取到的个人信息。字段缺失为 None。"""
@@ -20,6 +22,15 @@ class ResumeInfo(BaseModel):
     work_years: Optional[str] = None
     school: Optional[str] = None
     skills: list[str] = []
+
+    def missing_fields(self) -> list[str]:
+        """返回未提取到的字段名列表。"""
+        fields = ("name", "phone", "email", "gender", "age", "location", "work_years")
+        return [f for f in fields if getattr(self, f) is None]
+
+    def to_json(self, pretty: bool = False) -> str:
+        """导出为 JSON 字符串（ensure_ascii=False 保留中文）。"""
+        return self.model_dump_json(indent=2 if pretty else None, ensure_ascii=False)
 
 
 def extract_text(pdf_path: str | Path) -> str:
@@ -92,6 +103,7 @@ def extract_info(text: str) -> ResumeInfo:
 
     location = _labeled(text, "现居地")
     work_years = _labeled(text, "工作年限")
+    school = _labeled(text, "毕业学校") or _labeled(text, "学校")
 
     return ResumeInfo(
         name=name,
@@ -101,4 +113,58 @@ def extract_info(text: str) -> ResumeInfo:
         age=age,
         location=location,
         work_years=work_years,
+        school=school,
+        skills=extract_skills(text),
     )
+
+
+def extract_skills(text: str) -> list[str]:
+    """只在技能章节内扫描关键词，按首次出现位置排序、去重，输出规范词形。
+
+    没有技能章节标题时返回空列表——正文里提到的技术词不算技能。
+    """
+    section = _skill_section(text)
+    if not section:
+        return []
+
+    lower = section.lower()
+    hits: list[tuple[int, str]] = []
+    for canonical, aliases in SKILL_ALIASES.items():
+        first_pos = None
+        for alias in aliases:
+            a = alias.lower()
+            # 英文别名加词边界，避免 "go" 命中 "golang" 之外的单词片段；中文直接匹配
+            pattern = rf"(?<![a-z0-9]){re.escape(a)}(?![a-z0-9])" if re.search(r"[a-z0-9]", a) else re.escape(a)
+            m = re.search(pattern, lower)
+            if m and (first_pos is None or m.start() < first_pos):
+                first_pos = m.start()
+        if first_pos is not None:
+            hits.append((first_pos, canonical))
+
+    hits.sort(key=lambda x: (x[0], x[1]))
+    return [canonical for _, canonical in hits]
+
+
+def _skill_section(text: str) -> str | None:
+    """截取技能章节文本：从技能标题行起，到下一个章节标题行止。"""
+    lines = text.splitlines()
+    start = None
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if any(title in stripped for title in SKILL_SECTION_TITLES) and len(stripped) <= 20:
+            start = i + 1
+            break
+    if start is None:
+        return None
+
+    # 下一个章节标题：短行、无标点、看起来像标题（含"经历/教育/项目/评价/荣誉"等）
+    end = len(lines)
+    section_markers = ("经历", "教育", "项目", "评价", "荣誉", "获奖", "工作", "实习", "证书")
+    for i in range(start, len(lines)):
+        stripped = lines[i].strip()
+        if not stripped:
+            continue
+        if len(stripped) <= 12 and any(marker in stripped for marker in section_markers) and ":" not in stripped and "：" not in stripped:
+            end = i
+            break
+    return "\n".join(lines[start:end])
