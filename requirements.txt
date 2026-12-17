@@ -11,3 +11,4 @@ python-multipart>=0.0.9
 # 测试
 pytest==9.2.0
 httpx==0.29.0
+httpx2>=0.28.0
