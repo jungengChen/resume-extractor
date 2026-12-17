@@ -102,3 +102,29 @@ def test_to_json_is_valid_json():
     assert data["name"] == "测试用户"
     assert data["phone"] == "13800138000"
     assert isinstance(data["skills"], list)
+
+
+def test_extract_end_to_end_from_pdf(synthetic_resume_pdf):
+    from app.extractor import extract
+
+    info = extract(synthetic_resume_pdf)
+
+    assert info.name == "测试用户"
+    assert info.phone == "13800138000"
+    assert "Python" in info.skills
+
+
+def test_extract_blank_pdf_signals_scanned_document(tmp_path):
+    from reportlab.pdfgen import canvas
+
+    from app.extractor import extract
+
+    blank = tmp_path / "blank.pdf"
+    c = canvas.Canvas(str(blank))
+    c.showPage()  # 空白页，无文本层
+    c.save()
+
+    info = extract(str(blank))
+
+    assert info.missing_fields()  # 全部字段缺失
+    assert info.note is not None and "扫描件" in info.note

@@ -22,6 +22,7 @@ class ResumeInfo(BaseModel):
     work_years: Optional[str] = None
     school: Optional[str] = None
     skills: list[str] = []
+    note: Optional[str] = None
 
     def missing_fields(self) -> list[str]:
         """返回未提取到的字段名列表。"""
@@ -168,3 +169,14 @@ def _skill_section(text: str) -> str | None:
             end = i
             break
     return "\n".join(lines[start:end])
+
+
+def extract(pdf_path: str | Path) -> ResumeInfo:
+    """从 PDF 简历一步提取个人信息。空文本层（疑似扫描件）时降级返回空信息+提示。
+
+    文件不存在或 PDF 损坏时抛出原始异常，由 CLI/Web 层转成友好错误。
+    """
+    text = extract_text(pdf_path)
+    if not text.strip():
+        return ResumeInfo(note="未能从 PDF 提取到文本，可能是扫描件或图片型 PDF，本工具仅支持文本型 PDF。")
+    return extract_info(text)
